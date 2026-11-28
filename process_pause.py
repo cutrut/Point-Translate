@@ -18,7 +18,8 @@ from pathlib import Path
 
 def foreground_pid():
     if os.name != 'nt':
-        return None
+        from posix_pause import foreground_pid as native_foreground_pid
+        return native_foreground_pid()
     import ctypes
     from ctypes import wintypes
     user = ctypes.WinDLL('user32', use_last_error=True)
@@ -32,7 +33,7 @@ def foreground_pid():
 
 
 def process_name(pid):
-    api = WindowsProcesses()
+    api = _process_api()
     handle = api.open(pid)
     try:
         return api.name(handle)
@@ -121,6 +122,13 @@ class WindowsProcesses:
             raise self.ct.WinError(self.ntdll.RtlNtStatusToDosError(status))
 
 
+def _process_api():
+    if os.name == 'nt':
+        return WindowsProcesses()
+    from posix_pause import PosixProcesses
+    return PosixProcesses()
+
+
 def _read_lines(stream, messages):
     try:
         for line in stream:
@@ -135,7 +143,7 @@ def _emit(event, **fields):
 
 def run_guardian(owner_pid, target_pid, expected_start, api=None, commands=None, emit=_emit):
     """The separate process owns exactly one successful suspend/resume pair."""
-    api = api or WindowsProcesses()
+    api = api or _process_api()
     owner = target = None
     suspended = False
     try:
@@ -183,7 +191,7 @@ def run_guardian(owner_pid, target_pid, expected_start, api=None, commands=None,
 
 class GuardianSession:
     def __init__(self, pid):
-        api = WindowsProcesses()
+        api = _process_api()
         target = api.open(pid, suspend=True)
         self.process = None
         self.responses = queue.Queue()
@@ -196,7 +204,7 @@ class GuardianSession:
             self.process = subprocess.Popen(
                 command + [str(os.getpid()), str(pid), str(started)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                text=True, encoding='utf8', creationflags=subprocess.CREATE_NO_WINDOW)
+                text=True, encoding='utf8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             threading.Thread(target=_read_lines, args=(self.process.stdout, self.responses), daemon=True).start()
             self._receive('ready')
             self._send('suspend')

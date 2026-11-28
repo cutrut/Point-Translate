@@ -32,7 +32,8 @@ class DictionaryBridge:
         atexit.register(self.close)
 
     def _start(self):
-        node = str(ROOT / 'runtime/node.exe') if os.name == 'nt' else shutil.which('node')
+        bundled_node = ROOT / ('runtime/node.exe' if os.name == 'nt' else 'runtime/node')
+        node = str(bundled_node) if bundled_node.is_file() else shutil.which('node')
         if not node or not Path(node).is_file():
             raise RuntimeError('Missing runtime/node.exe. Extract the complete ZIP.')
         manifest_path = self.data / 'dictionary-manifest.json'

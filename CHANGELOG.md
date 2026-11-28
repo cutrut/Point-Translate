@@ -1,3 +1,13 @@
+# 5.11.3
+
+- Replace bundled Korean–Korean STDICT with Korean–English KRDICT EN.
+- Keep KRDICT VI removed; Japanese and Chinese dictionaries are unchanged.
+
+# 5.11.2
+
+- Remove bundled KRDICT VI data; Korean lookup uses STDICT.
+- Shorten installation and usage READMEs.
+
 # Changelog
 
 ## 5.11.0 Embedded Windows Application — 2026-11-27

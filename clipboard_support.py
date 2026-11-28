@@ -7,7 +7,21 @@ import time
 
 def set_clipboard_text(text, owner=0):
     if os.name != 'nt':
-        raise OSError('Clipboard access requires Windows.')
+        if not isinstance(text, str) or not text or '\0' in text:
+            raise ValueError('Clipboard text must be nonempty Unicode text without NUL characters.')
+        import sys
+        if sys.platform == 'darwin':
+            import subprocess
+            subprocess.run(['/usr/bin/pbcopy'], input=text, text=True, encoding='utf-8', check=True)
+        else:
+            import tkinter as tk
+            root = tk._default_root
+            if root is None:
+                raise OSError('Open the application window before copying text.')
+            root.clipboard_clear()
+            root.clipboard_append(text)
+            root.update_idletasks()
+        return
     if not isinstance(text, str) or not text or '\0' in text:
         raise ValueError('Clipboard text must be nonempty Unicode text without NUL characters.')
     from ctypes import wintypes

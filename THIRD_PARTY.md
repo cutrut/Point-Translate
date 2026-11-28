@@ -36,15 +36,14 @@ See `LICENSE` and `licenses/Dictionary-Engine-GPL-3.0.txt`.
 
 ## Bundled dictionary data
 
-All four dictionaries were downloaded in genuine Yomitan term-bank format.
+All three dictionaries were downloaded in genuine Yomitan term-bank format.
 The shipped SQLite database contains indexed term-bank data, so users
 do not have to import or download dictionaries at startup.
 
 | Dictionary | Version | Original source | License |
 | --- | --- | --- | --- |
 | Jitendex | 2026.11.23.0 | <https://jitendex.org/>; <https://github.com/stephenmk/stephenmk.github.io/releases/tag/2026.11.23.0> | CC BY-SA 4.0, Stephen Kraus; includes EDRDG/JMdict and Tatoeba material as attributed upstream |
-| KRDICT VI, no examples | krdict_ko-vi_0924; upstream build 2024-08-12 | National Institute of Korean Language, <https://krdict.korean.go.kr/vie/mainAction>; conversion by Lyroxide, <https://github.com/Lyroxide/yomitan-ko-dic/releases/tag/1.0.0> | CC BY-SA 2.0 KR |
-| STDICT, no examples | stdict_0924; upstream build 2023-12-05 | National Institute of Korean Language, <https://stdict.korean.go.kr/main/main.do>; conversion by Lyroxide | CC BY-SA 2.0 KR |
+| KRDICT EN, no examples (Korean–English) | krdict_ko-en_0924; upstream build 2024-08-12 | National Institute of Korean Language, <https://krdict.korean.go.kr/eng/mainAction>; conversion by Lyroxide, <https://github.com/Lyroxide/yomitan-ko-dic/releases/tag/1.0.0> | CC BY-SA 2.0 KR |
 | CC-CEDICT | data 2026-11-24, release 2026-11-25 | MDBG/CC-CEDICT contributors, <https://cc-cedict.org/wiki/>; conversion by MarvNC, <https://github.com/MarvNC/cc-cedict-yomitan/releases/tag/2026-11-25> | CC BY-SA 3.0 |
 
 License texts and attribution references:
@@ -55,7 +54,6 @@ License texts and attribution references:
 - <https://www.edrdg.org/edrdg/licence.html>
 - <https://tatoeba.org/en/terms_of_use>
 - <https://krdict.korean.go.kr/kor/kboardPolicy/copyRightTermsInfo>
-- <https://stdict.korean.go.kr/join/copyrightPolicy.do>
 
 Full upstream dictionary index metadata, attribution and original archive SHA-256
 checksums are retained in `data/dictionary-manifest.json` and
@@ -79,8 +77,8 @@ archives are not fetched during normal application use.
 
 ## Selection and performance references
 
-- The official Yomitan dictionary list recommends Jitendex, KRDICT/STDICT and
-  CC-CEDICT: <https://yomitan.wiki/dictionaries/>.
+- Official Yomitan dictionary list: <https://yomitan.wiki/dictionaries/>.
+- Korean–English dictionary release: <https://github.com/Lyroxide/yomitan-ko-dic/releases/tag/1.0.0>.
 - Community setup guide: <https://learnjapanese.moe/yomichan/>.
 - Community dictionary collection: <https://github.com/MarvNC/yomitan-dictionaries>.
 - Community discussion of Jitendex/updates:

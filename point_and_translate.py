@@ -48,7 +48,7 @@ from ui_i18n import UiBindings, UI_LANGUAGES, current_language, set_language, tr
 
 
 APP_NAME = "Point & Translate"
-APP_VERSION = "5.11.0 Standalone Application"
+APP_VERSION = "5.11.3"
 
 
 # Key bindings use Windows virtual-key IDs, so the editor needs no key-name whitelist.
@@ -177,6 +177,9 @@ def save_bindings(path: Path,data: dict) -> dict[str,int]:
 
 
 def event_key_name(key) -> int | None:
+    if os.name != 'nt':
+        from portable_platform import key_code
+        return key_code(key)
     if type(key) is int:
         return key if 1 <= key <= 254 else None
     vk=getattr(key,'vk',getattr(getattr(key,'value',None),'vk',None))
@@ -367,6 +370,10 @@ _ocr_engine = None
 def _get_ocr():
     global _ocr_engine
     if _ocr_engine is None:
+        if os.name != 'nt':
+            from portable_ocr import create_engine
+            _ocr_engine = create_engine(lambda: _reading_language)
+            return _ocr_engine
         import oneocr
         print("Loading OneOCR (native Snipping Tool engine)...")
         _ocr_engine = oneocr.OcrEngine()
@@ -1275,6 +1282,9 @@ def _lookup_point():
         point = _virtual_pointer
     if point is not None:
         return tuple(round(value) for value in point)
+    if os.name != 'nt':
+        from portable_platform import pointer_position
+        return pointer_position()
     import pyautogui
     return tuple(pyautogui.position())
 
@@ -1564,7 +1574,7 @@ def _ocr_loop():
                                    desktop["top"] + desktop["height"])
             region = _capture_region(monitors, point, region)
             area = desktop if refresh else region
-            raw = sct.grab(area)
+            raw = _portable_capture(area) if os.name != 'nt' and '_portable_capture' in globals() else sct.grab(area)
         except Exception as e:
             print(f"Cannot capture the screen: {e}")
             if _requeue_lookup(lookup, lookup_attempts):
@@ -1778,6 +1788,9 @@ def _on_key_release(key):
 
 
 def _make_keyboard_listener(handle_actions=True):
+    if os.name != 'nt':
+        from portable_platform import keyboard_listener
+        return keyboard_listener(sys.modules[__name__], handle_actions)
     swallowed = set()
     def event_filter(msg,data):
         if msg not in (0x100,0x101,0x104,0x105):
@@ -2146,7 +2159,7 @@ def _bind_settings_focus(root):
 
 class App(tk.Tk):
     def __init__(self):
-        super().__init__()
+        super().__init__(className='PointTranslate')
         self.title(f"{APP_NAME} — Controls")
         self.geometry("860x780")
         self.minsize(800, 740)
@@ -2161,7 +2174,8 @@ class App(tk.Tk):
         self._configure_overlays()
         self._raw_mouse_input = None
         try:
-            self._raw_mouse_input = _RawMouseInput(self.winfo_id())
+            if os.name == 'nt':
+                self._raw_mouse_input = _RawMouseInput(self.winfo_id())
         except Exception as e:
             print(f"Raw Input is unavailable ({e}); the configured pointer movement keys are still available.")
         self._popup_visible = False
@@ -2175,6 +2189,8 @@ class App(tk.Tk):
     def destroy(self):
         if self._raw_mouse_input is not None:
             self._raw_mouse_input.close()
+        if hasattr(self, '_portable_overlays'):
+            self._portable_overlays.close()
         super().destroy()
 
     def _build_highlight(self):
@@ -2182,12 +2198,16 @@ class App(tk.Tk):
         self._hl = tk.Toplevel(self)
         self._hl.overrideredirect(True)
         self._hl.attributes("-topmost", True)
-        self._hl.attributes("-transparentcolor", "black")
+        if os.name == 'nt':
+            self._hl.attributes("-transparentcolor", "black")
         self._hl.configure(bg="black")
         self._hl.withdraw()
 
         self._hl_canvas = tk.Canvas(self._hl, bg="black", highlightthickness=0)
         self._hl_canvas.pack(fill="both", expand=True)
+        if os.name != 'nt':
+            from portable_platform import transparent_background
+            transparent_background(self._hl, self._hl_canvas)
 
     def _build_popup(self):
         self._popup = tk.Toplevel(self)
@@ -2212,17 +2232,32 @@ class App(tk.Tk):
         self._pointer = tk.Toplevel(self)
         self._pointer.overrideredirect(True)
         self._pointer.attributes("-topmost", True)
-        self._pointer.attributes("-transparentcolor", "black")
+        if os.name == 'nt':
+            self._pointer.attributes("-transparentcolor", "black")
         self._pointer.geometry("29x29")
         canvas = tk.Canvas(self._pointer, width=29, height=29, bg="black",
                            highlightthickness=0)
         canvas.pack()
+        if os.name != 'nt':
+            from portable_platform import transparent_background
+            transparent_background(self._pointer, canvas)
         for x1, y1, x2, y2 in ((14, 2, 14, 9), (14, 19, 14, 26),
                                (2, 14, 9, 14), (19, 14, 26, 14)):
             canvas.create_line(x1, y1, x2, y2, fill="#ffcc00", width=3)
         self._pointer.withdraw()
 
     def _configure_overlays(self):
+        if os.name != 'nt':
+            global _pointer_bounds
+            from portable_platform import OverlayManager
+            self._portable_overlays = OverlayManager()
+            self._hl.title('PointTranslate.Highlight')
+            self._popup.title('PointTranslate.Translation')
+            self._pointer.title('PointTranslate.Pointer')
+            monitor = _get_sct().monitors[0]
+            _pointer_bounds = (monitor['left'], monitor['top'],
+                               monitor['left']+monitor['width'], monitor['top']+monitor['height'])
+            return
         import ctypes
         from ctypes import wintypes
         user32 = ctypes.windll.user32
@@ -2253,6 +2288,8 @@ class App(tk.Tk):
         return hwnd
 
     def _place_overlay(self, win, x, y, width=0, height=0, show=False):
+        if os.name != 'nt':
+            return self._portable_overlays.place(self, win, x, y, width, height, show)
         # Set geometry before mapping so Tk lays out the canvas at the word box.
         # "+-N" is an absolute negative coordinate in Tk's geometry parser.
         size = f"{width}x{height}" if width else ""
@@ -2447,6 +2484,9 @@ def _install_python_packages(packages=DEPENDENCIES):
 
 
 def _chrome_path():
+    if os.name != 'nt':
+        from portable_platform import chrome_path
+        return chrome_path()
     for variable, suffix in (
         ('ProgramFiles', 'Google/Chrome/Application/chrome.exe'),
         ('ProgramFiles(x86)', 'Google/Chrome/Application/chrome.exe'),
@@ -2575,8 +2615,8 @@ def main():
     if args.setup:
         return _setup_environment()
     if os.name != 'nt':
-        print(f'{APP_NAME} requires Windows. Read README.vi.md / README.md.')
-        return 1
+        from portable_entry import run_gui
+        return run_gui(sys.modules[__name__], settings=args.settings)
     _reading_language = _load_reading_language()
     try:
         KEY_BINDINGS = load_bindings()

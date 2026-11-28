@@ -10,7 +10,7 @@ update rollback and preservation of custom data.
 
 The actual Windows artifact is inspected using PyInstaller's archive reader:
 embedded x64 CPython/DLLs, standard-library bytecode, dynamic package imports,
-Tcl/Tk assets, all four dictionaries, neutral filenames, no personal state,
+Tcl/Tk assets, all three dictionaries, neutral filenames, no personal state,
 no SFX/PowerShell/BAT/MSI startup wrapper and exactly one EXE in its release ZIP.
 The builder checks every collected PE's x64 header and imported DLL dependencies.
 **81/81 tests passed**, including the three actual EXE/ZIP inspections.
@@ -185,7 +185,9 @@ that the full lookup flow worked.
 - [ ] Japanese `寿司を食べました。`: hover over each part and verify a separate
   `食べました` box, with the dictionary lemma `食べる` on lookup.
 - [ ] Korean `밥을 먹었습니다`: verify the verb covers the inflected surface
-  and the local Korean–Vietnamese entry is available.
+  and KRDICT EN shows English definitions, including the eating sense of `먹다`.
+- [ ] Korean `학교` and `사랑`: verify the preview/full dictionary show English
+  meanings such as `school` and `love`, with no bundled STDICT or KRDICT VI.
 - [ ] Chinese `我们今天学习中文。` and `我們今天學習中文。`: verify both scripts.
 - [ ] Test a line with native per-character boxes and one single wide OCR box.
   Record interpolation error in the second case; do not call it exact geometry.
