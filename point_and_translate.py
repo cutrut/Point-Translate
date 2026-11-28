@@ -6,9 +6,11 @@ Use: Start_Point_And_Translate.bat. Change keys in the same application window, 
 then minimise it or return to the game. Settings apply immediately.
 Edit keys without starting OCR: Start_Point_And_Translate.bat settings
 
-Default controls: 2 lookup; hold 1 to collect words; 3 refresh OCR; F8 virtual
+Default controls: 2 lookup; hold 1 to collect/translate; hold 3 to collect/copy;
+Ctrl+C copies the highlighted word; F7 refreshes OCR; F8 virtual
 pointer for games/VNs hiding or recentering the mouse; Left Alt + arrows nudge;
-Esc exits. Supported text: Latin only.
+F9 pauses/resumes the foreground application; Esc exits.
+Japanese, Korean and Chinese word matching uses the bundled Yomitan dictionaries.
 Some games, including HOI4, currently do not work.
 
 In the dedicated DeepL Chrome window, complete any verification manually,
@@ -34,28 +36,37 @@ import time
 import tkinter as tk
 import unicodedata
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
+from cjk_words import WordDictionary, LANGUAGES, OcrTextSource, ocr_text_source, has_cjk
+from app_paths import STATE_ROOT, BUNDLE_ROOT, FROZEN
+from clipboard_support import set_clipboard_text
+from process_pause import PauseController, foreground_pid, process_name
+from ui_i18n import UiBindings, UI_LANGUAGES, current_language, set_language, tr
+
 
 APP_NAME = "Point & Translate"
-APP_VERSION = "5.3.3 Simple"
+APP_VERSION = "5.11.0 Standalone Application"
 
 
 # Key bindings use Windows virtual-key IDs, so the editor needs no key-name whitelist.
-CONFIG_PATH = Path(__file__).with_name('keybindings.json')
+CONFIG_PATH = STATE_ROOT / 'keybindings.json'
 DEFAULT_BINDINGS = {
-    'collect': 0x31, 'lookup': 0x32, 'refresh': 0x33, 'toggle_pointer': 0x77,
+    'collect': 0x31, 'lookup': 0x32, 'collect_copy': 0x33, 'refresh': 0x76, 'toggle_pointer': 0x77,
     'exit': 0x1B, 'pointer_modifier': 0xA4, 'pointer_left': 0x25,
     'pointer_right': 0x27, 'pointer_up': 0x26, 'pointer_down': 0x28,
+    'toggle_pause': 0x78,
 }
 ACTION_LABELS = {
     'collect': 'Hold to collect words', 'lookup': 'Translate word',
+    'collect_copy': 'Hold to collect and copy words',
     'refresh': 'Refresh OCR', 'toggle_pointer': 'Toggle virtual pointer',
     'exit': f'Exit {APP_NAME}', 'pointer_modifier': 'Hold to move the virtual pointer',
     'pointer_left': 'Move left', 'pointer_right': 'Move right',
     'pointer_up': 'Move up', 'pointer_down': 'Move down',
+    'toggle_pause': 'Pause / resume foreground app',
 }
 NAMED_KEYS = {
     'backspace': 0x08, 'tab': 0x09, 'clear': 0x0C, 'enter': 0x0D,
@@ -133,7 +144,18 @@ def load_bindings(path: Path=CONFIG_PATH) -> dict[str,int]:
     if not isinstance(data,dict):
         raise ValueError('Keybindings must be a JSON object.')
     # Retain bindings from older versions, ignoring actions no longer present.
-    return validate_bindings({a:k for a,k in data.items() if a in DEFAULT_BINDINGS})
+    data = {a:k for a,k in data.items() if a in DEFAULT_BINDINGS}
+    # Existing saved keys win; allocate free defaults for newly added actions.
+    used = {normalize_key(value) for value in data.values()}
+    for action, preferred in DEFAULT_BINDINGS.items():
+        if action in data:
+            continue
+        reserved = {key for other, key in DEFAULT_BINDINGS.items()
+                    if other not in data and other != action}
+        candidates = (preferred, 0x34, 0x35, 0x36, 0x79, 0x7A, 0x7B, *range(0x70, 0x88), *range(0x30, 0x5B))
+        data[action] = next(key for key in candidates if key not in used and key not in reserved)
+        used.add(data[action])
+    return validate_bindings(data)
 
 
 def save_bindings(path: Path,data: dict) -> dict[str,int]:
@@ -281,7 +303,36 @@ OCR_REGION_MARGIN = 100      # rê trong vùng này thì giữ nguyên vùng ch�
 DEBUG_OCR      = False        # True: log lý do mỗi lần OCR
 VIRTUAL_POINTER_SENSITIVITY = 1.0  # pixel mỗi count chuột thô khi bật F8
 GAP_PX        = 4            # pixel gap tối thiểu để tách từ (chỉ dùng khi fallback pixel-gap)
-DB_PATH       = Path(__file__).parent / "hover_dict_cache.db"
+WORD_OPTIONS_PATH = STATE_ROOT / 'word_settings.json'
+_reading_language = 'auto'
+_word_dictionary = None
+_pause_controller = None
+
+
+def _load_reading_language():
+    try:
+        value = json.loads(WORD_OPTIONS_PATH.read_text(encoding='utf8')).get('language', 'auto')
+        return value if value in LANGUAGES.values() else 'auto'
+    except (OSError, ValueError, AttributeError):
+        return 'auto'
+
+
+def _save_reading_language(value):
+    global _reading_language
+    if value not in LANGUAGES.values():
+        raise ValueError('Unknown reading language')
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf8', dir=WORD_OPTIONS_PATH.parent,
+                                         prefix='.word-settings-', suffix='.tmp', delete=False) as out:
+            temporary = Path(out.name)
+            json.dump({'language': value}, out)
+        os.replace(temporary, WORD_OPTIONS_PATH)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    _reading_language = value
+    _trigger_ocr_refresh()
 
 # ─── Backend dịch ───────────────────────────────────────────────────────────────
 # "deepl_app" -> điều khiển app DeepL desktop qua UI Automation (Windows only)
@@ -322,42 +373,19 @@ def _get_ocr():
         print("✅ OneOCR ready")
     return _ocr_engine
 
-# ─── SQLite cache ─────────────────────────────────────────────────────────────
-import sqlite3
-
-_db_conn: Optional[sqlite3.Connection] = None
-_db_lock = threading.Lock()
-
-def _db() -> sqlite3.Connection:
-    global _db_conn
-    if _db_conn is None:
-        _db_conn = sqlite3.connect(str(DB_PATH), check_same_thread=False)
-        _db_conn.execute("""
-            CREATE TABLE IF NOT EXISTS cache (
-                key   TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            )
-        """)
-        _db_conn.commit()
-    return _db_conn
-
-def cache_get(text: str) -> Optional[str]:
-    key = hashlib.md5(text.lower().encode()).hexdigest()
-    with _db_lock:
-        row = _db().execute("SELECT value FROM cache WHERE key=?", (key,)).fetchone()
-    return row[0] if row else None
-
-def cache_set(text: str, translated: str):
-    key = hashlib.md5(text.lower().encode()).hexdigest()
-    with _db_lock:
-        _db().execute("INSERT OR REPLACE INTO cache VALUES (?,?)", (key, translated))
-        _db().commit()
-
 # ─── Data types ───────────────────────────────────────────────────────────────
 @dataclass
 class Token:
     word: str
     x1: int; y1: int; x2: int; y2: int
+    entry_id: int = 0
+    language: str = ''
+    source: Optional[OcrTextSource] = None
+    source_offset: int = 0
+    source_end: int = 0
+    candidate_ids: tuple = ()
+    definition_ids: tuple = ()
+    dictionary_info: str = ''
 
     def contains(self, mx: int, my: int) -> bool:
         return self.x1 <= mx <= self.x2 and self.y1 <= my <= self.y2
@@ -497,7 +525,29 @@ def _run_ocr(img_array: np.ndarray) -> list[Token]:
     img_gray = None
     all_tokens: list[Token] = []
     lines = result.get("lines") or []
+    context = ' '.join((line.get('text') or '') for line in lines)
     for line in lines:
+        if _word_dictionary is not None:
+            source = ocr_text_source(line, _reading_language, context)
+            if source is not None:
+                # Glyph boxes only locate the pointer. _hit_token maps every
+                # glyph inside a resolved word to the same whole-word box.
+                offset = 0
+                while offset < len(source.text):
+                    char = source.text[offset]
+                    if char.isspace() or (unicodedata.category(char)[0] in 'PS' and char not in 'ー々〆ヵヶ'):
+                        offset += 1
+                        continue
+                    end = offset + 1
+                    if not has_cjk(char):
+                        while end < len(source.text) and (source.text[end].isalnum() and not has_cjk(source.text[end])):
+                            end += 1
+                        all_tokens.append(Token(source.text[offset:end], *source.bbox(offset, end)))
+                    else:
+                        all_tokens.append(Token(char, *source.boxes[offset], language=source.language,
+                                                source=source, source_offset=offset, source_end=end))
+                    offset = end
+                continue
         words = line.get("words") or []
         line_text = (line.get("text") or "").strip()
         used_native = False
@@ -599,12 +649,39 @@ def _word_screen_sig(raw, area, token):
     return hashlib.blake2b(crop.tobytes(), digest_size=12).digest()
 
 def _ocr_tokens(img, left, top, scale=1):
-    return [Token(t.word, left + t.x1 // scale, top + t.y1 // scale,
-                  left + t.x2 // scale, top + t.y2 // scale)
-            for t in _run_ocr(img)]
+    sources = {}
+    result = []
+    for t in _run_ocr(img):
+        source = t.source
+        if source is not None:
+            key = id(source)
+            if key not in sources:
+                sources[key] = source.scaled(left, top, scale)
+            source = sources[key]
+        result.append(replace(t, x1=left+t.x1//scale, y1=top+t.y1//scale,
+                              x2=left+t.x2//scale, y2=top+t.y2//scale, source=source))
+    return result
 
-def _hit_token(tokens, point):
-    return next((token for token in tokens if token.contains(*point)), None)
+def _hit_token(tokens, point, wait=True):
+    # At shared glyph edges choose the glyph beginning there, not the previous one.
+    hit = next((t for t in tokens if t.x1 <= point[0] < t.x2 and t.y1 <= point[1] < t.y2), None)
+    if hit is None:
+        hit = next((t for t in tokens if t.contains(*point)), None)
+    if hit is None or hit.source is None or _word_dictionary is None:
+        return hit
+    source = hit.source
+    match = _word_dictionary.word_at(source.text, hit.source_offset, source.language, wait=wait)
+    if match is None:
+        return None
+    span, result = match
+    start, end = span.start, span.end
+    entries = result['entries']
+    x1, y1, x2, y2 = source.bbox(start, end)
+    return replace(hit, word=source.text[start:end], x1=x1, y1=y1, x2=x2, y2=y2,
+                   entry_id=span.entry_id, source_offset=start, source_end=end,
+                   candidate_ids=tuple(e['id'] for e in entries[:5]),
+                   definition_ids=tuple(entries[0].get('ids', ())) if entries else (),
+                   dictionary_info=WordDictionary.metadata_summary(entries[0]) if entries else '')
 
 def _retry_lookup(img, region, point):
     # Một lần đọc phóng 2× sát con trỏ khi bản gốc bỏ sót chữ.
@@ -790,6 +867,18 @@ def _deepl_set_text(ctrl, text: str):
     raise RuntimeError("The DeepL input control does not support setting text through UI Automation.")
 
 
+def _deepl_app_submit_fresh(input_ctrl, output_ctrl, text):
+    _deepl_set_text(input_ctrl, '')
+    clear_deadline = time.monotonic() + 1.5
+    while _deepl_get_text(output_ctrl).strip():
+        if time.monotonic() >= clear_deadline:
+            print('DeepL app: previous output did not clear; ignoring it.')
+            return False
+        time.sleep(0.05)
+    _deepl_set_text(input_ctrl, text)
+    return True
+
+
 def translate_deepl_app(text: str) -> str:
     """Dịch EN→VI bằng cách điều khiển app DeepL desktop (Windows) qua UI
     Automation: set text vào ô input, poll ô output tới khi text ổn định
@@ -798,10 +887,6 @@ def translate_deepl_app(text: str) -> str:
     if not text:
         return ""
 
-    cached = cache_get(text)
-    if cached is not None:
-        return cached
-
     with _deepl_lock:
         try:
             _win, input_ctrl, output_ctrl = _deepl_resolve_controls()
@@ -809,19 +894,16 @@ def translate_deepl_app(text: str) -> str:
             print(f"DeepL app: cannot find controls ({e})")
             return ""
 
-        # đọc baseline output TRƯỚC khi set input mới, để biết khi nó đổi
         try:
-            baseline = _deepl_get_text(output_ctrl)
-        except Exception:
-            baseline = None
-
-        try:
-            _deepl_set_text(input_ctrl, text)
+            # Every lookup is fresh, including repeated identical source text.
+            if not _deepl_app_submit_fresh(input_ctrl, output_ctrl, text):
+                return ''
         except Exception as e:
             print(f"DeepL app: setting input failed; retrying control detection... ({e})")
             try:
                 _win, input_ctrl, output_ctrl = _deepl_resolve_controls(force_refresh=True)
-                _deepl_set_text(input_ctrl, text)
+                if not _deepl_app_submit_fresh(input_ctrl, output_ctrl, text):
+                    return ''
             except Exception as e2:
                 print(f"DeepL app: setting input failed again ({e2})")
                 return ""
@@ -843,12 +925,6 @@ def translate_deepl_app(text: str) -> str:
                 last_val = cur
                 continue
 
-            if baseline is not None and cur == baseline:
-                # output chưa kịp đổi so với trước khi gõ → chưa chắc đã xong
-                stable_count = 0
-                last_val = cur
-                continue
-
             if cur == last_val:
                 stable_count += 1
             else:
@@ -859,12 +935,6 @@ def translate_deepl_app(text: str) -> str:
                 result = cur.strip()
                 break
 
-        if not result and last_val:
-            # hết timeout nhưng có giá trị cuối cùng đọc được → dùng tạm, hơn không có gì
-            result = last_val.strip()
-
-        if result:
-            cache_set(text, result)
         return result
 
 
@@ -954,8 +1024,6 @@ def _deepl_web_worker(ready: Future):
         if text is None:
             break
 
-        waiters = [result_q]
-
         def is_superseded():
             nonlocal pending
             while True:
@@ -966,10 +1034,6 @@ def _deepl_web_worker(ready: Future):
                 if pending is not None and pending[1] is not None:
                     pending[1].put(None)
                 pending = newest
-            if pending is not None and pending[0] == text:
-                # Repeated keypresses for the same word share the active result.
-                waiters.append(pending[1])
-                pending = None
             return pending is not None
 
         try:
@@ -979,8 +1043,7 @@ def _deepl_web_worker(ready: Future):
             result = ""
         if result is not None:
             is_superseded()
-        for waiter in waiters:
-            waiter.put(result)
+        result_q.put(result)
 
 
 def _deepl_web_get_input_box(page):
@@ -1058,15 +1121,27 @@ def _deepl_web_translate_on_page(page, text: str, is_superseded=None) -> Optiona
     # This also distinguishes a new, identical translation from stale output.
     result = ""
     try:
-        baseline = output_box.evaluate(_DEEPL_WEB_OUTPUT_WATCH, "start", timeout=1000)
         if is_superseded():
             return None
         try:
-            # fill() replaces the input itself; clicking and Ctrl+A are redundant.
-            input_box.fill(text, timeout=1500)
+            input_box.fill('', timeout=1500)
         except Exception:
             _deepl_web_dismiss_banner(page)
-            input_box.fill(text, timeout=1500)
+            input_box.fill('', timeout=1500)
+        # Wait for the previous result to disappear before starting this request.
+        # This also forces a new request for an identical word after language changes.
+        clear_deadline = time.monotonic() + 1.5
+        while output_box.evaluate(_DEEPL_WEB_OUTPUT_WATCH, 'read', timeout=1000)['text'].strip():
+            if is_superseded():
+                return None
+            if time.monotonic() >= clear_deadline:
+                print('DeepL web: previous output did not clear; ignoring it.')
+                return ''
+            time.sleep(DEEPL_WEB_POLL_INTERVAL)
+        baseline = output_box.evaluate(_DEEPL_WEB_OUTPUT_WATCH, "start", timeout=1000)
+        if is_superseded():
+            return None
+        input_box.fill(text, timeout=1500)
 
         deadline = time.monotonic() + DEEPL_WEB_TIMEOUT
         last_val = None
@@ -1135,10 +1210,6 @@ def translate_deepl_web(text: str, request_id: Optional[int] = None) -> str:
     if not text:
         return ""
 
-    cached = cache_get(text)
-    if cached is not None:
-        return cached
-
     try:
         _deepl_web_ensure_worker_started()
     except Exception as e:
@@ -1149,7 +1220,7 @@ def translate_deepl_web(text: str, request_id: Optional[int] = None) -> str:
     if request_id is None:
         _pw_request_q.put((text, result_q))
     else:
-        # Connection/cache waits can reorder caller threads. Validate and enqueue
+        # Connection waits can reorder caller threads. Validate and enqueue
         # atomically with keypress generation changes so old jobs cannot win.
         with _request_lock:
             if request_id != _request_id:
@@ -1166,8 +1237,6 @@ def translate_deepl_web(text: str, request_id: Optional[int] = None) -> str:
         # không phải lỗi, không cần log, chỉ cần trả rỗng cho lần gọi này
         return ""
 
-    if result:
-        cache_set(text, result)
     return result
 
 
@@ -1376,13 +1445,25 @@ def _same_screen_word(anchor, token):
             unicodedata.normalize("NFKC", token.word).strip().casefold())
 
 
+def _matches_source_word(anchor, token):
+    if token.source is None or token.language != anchor.language:
+        return False
+    start = token.source_offset
+    end = start + len(anchor.word)
+    source = token.source
+    if source.text[start:end] != anchor.word or end > len(source.boxes):
+        return False
+    return _same_screen_word(anchor, Token(anchor.word, *source.bbox(start, end)))
+
+
 def _lookup_still_visible(target, tokens, point, focus_target, focus_signature):
     if not target.token.contains(*point):
         return False
     signature = focus_signature if focus_target is target else None
     unchanged = (signature is not None and target.signature is not None
                  and signature == target.signature)
-    matches = unchanged or any(_same_screen_word(target.token, token) for token in tokens)
+    matches = unchanged or any(_same_screen_word(target.token, token) or
+                              _matches_source_word(target.token, token) for token in tokens)
     if matches:
         # The original anchor stays fixed; OCR jitter cannot accumulate into drift.
         if signature is not None:
@@ -1415,6 +1496,21 @@ def _set_lookup_result(token, seq, meaning="", snapshot=None, pinned=False, sign
         return True
 
 def _translate_hit(hit, seq):
+    definition = ''
+    if _word_dictionary is not None and (hit.entry_id or hit.language == 'ja'):
+        try:
+            definition = _word_dictionary.describe(hit.entry_id, surface=hit.word, language=hit.language,
+                                                   candidate_ids=hit.candidate_ids,
+                                                   definition_ids=hit.definition_ids, dictionary_info=hit.dictionary_info)
+        except Exception as error:
+            print(f'Dictionary definition unavailable: {error}')
+    with _request_lock:
+        if seq != _request_id:
+            return
+        with _hover_lock:
+            target = _hover.lookup_target
+            if target is not None and target.seq == seq and definition:
+                _hover.meaning = definition + '\n\n' + tr('translation_waiting')
     meaning = translate(hit.word, request_id=seq)
     with _request_lock:
         if seq != _request_id:
@@ -1422,7 +1518,7 @@ def _translate_hit(hit, seq):
         with _hover_lock:
             target = _hover.lookup_target
             if target is not None and target.seq == seq:
-                _hover.meaning = meaning
+                _hover.meaning = (definition + '\n\nDeepL: ' + (meaning or tr('no_new_result'))) if definition else meaning
 
 
 def _requeue_lookup(lookup, attempts):
@@ -1541,10 +1637,30 @@ def _trigger_ocr_refresh():
         _refresh_requested = True
     _ocr_wakeup.set()
 
+
+def _dictionaries_changed():
+    global _request_id, _pending_lookup
+    # An old selected word/translation may refer to boundaries from before the
+    # import. Dismiss it and let the refreshed dictionary resolve that text.
+    with _request_lock:
+        _request_id += 1
+        _pending_lookup = None
+        with _hover_lock:
+            _hover.token = None
+            _hover.lookup_target = None
+            _hover.meaning = ''
+            _hover.pinned = False
+            _hover.pin_origin = None
+    with _ctrl_lock:
+        _ctrl_buffer.clear()
+    _trigger_ocr_refresh()
+
 # ─── Key tracking ───────────────────────────────────────────────────────────
 # '1' giữ + rê = gom cụm nhiều từ, thả ra dịch cả cụm 1 lần.
 # '2' bấm = dịch ngay từ/token đang hover tại thời điểm bấm (single-shot).
 _ctrl_held = False
+_collection_action = None
+_clipboard_requests = queue.SimpleQueue()
 _ctrl_lock = threading.Lock()
 
 def _matches_combo_key(key) -> bool:
@@ -1554,9 +1670,10 @@ def _matches_single_key(key) -> bool:
     return event_key_name(key) == KEY_BINDINGS["lookup"]
 
 def _reset_keyboard_state():
-    global _ctrl_held,_pointer_modifier_held
+    global _ctrl_held,_pointer_modifier_held,_collection_action
     with _ctrl_lock:
         _ctrl_held=False
+        _collection_action=None
         _ctrl_buffer.clear()
     _held_modifiers.clear()
     _pressed_keys.clear()
@@ -1564,17 +1681,23 @@ def _reset_keyboard_state():
 
 
 def _on_key_press(key):
-    global _ctrl_held,_pointer_enabled,_virtual_pointer,_pointer_modifier_held
+    global _ctrl_held,_pointer_enabled,_virtual_pointer,_pointer_modifier_held,_collection_action
     global _request_id,_pending_lookup
-    if _editing_keys.is_set():
-        return
     code=event_key_name(key)
     if code is None:
+        return
+    if _editing_keys.is_set() and not (code == KEY_BINDINGS['toggle_pause']
+            and _pause_controller is not None and _pause_controller.status.paused
+            and not _key_capture.active):
         return
     repeated=code in _pressed_keys
     _pressed_keys.add(code)
     if code in MODIFIER_KEYS:
         _held_modifiers.add(code)
+    if code == ord('C') and _held_modifiers & {0xA2, 0xA3} and not _held_modifiers - {0xA2, 0xA3}:
+        if not repeated and _copy_hovered_word():
+            return True  # Suppress C so the foreground app cannot overwrite this copy.
+        return False
     if code==KEY_BINDINGS['pointer_modifier']:
         _pointer_modifier_held=True
         return
@@ -1586,11 +1709,12 @@ def _on_key_press(key):
             return
     if repeated or _held_modifiers-{code}:
         return
-    if code==KEY_BINDINGS['collect']:
+    if code in (KEY_BINDINGS['collect'], KEY_BINDINGS['collect_copy']):
         started=False
         with _ctrl_lock:
             if not _ctrl_held:
                 _ctrl_held=True
+                _collection_action='collect_copy' if code == KEY_BINDINGS['collect_copy'] else 'collect'
                 _ctrl_buffer.clear()
                 started=True
         if started:
@@ -1607,6 +1731,9 @@ def _on_key_press(key):
         _trigger_send_translate()
     elif code==KEY_BINDINGS['refresh']:
         _trigger_ocr_refresh()
+    elif code==KEY_BINDINGS['toggle_pause']:
+        if _pause_controller is not None:
+            _pause_controller.toggle()
     elif code==KEY_BINDINGS['exit']:
         _exit_requested.set()
         _ocr_wakeup.set()
@@ -1623,26 +1750,35 @@ def _on_key_press(key):
 
 
 def _on_key_release(key):
-    global _ctrl_held,_request_id,_pointer_modifier_held
+    global _ctrl_held,_request_id,_pointer_modifier_held,_collection_action
     code=event_key_name(key)
     _pressed_keys.discard(code)
     _held_modifiers.discard(code)
     if code==KEY_BINDINGS['pointer_modifier']:
         _pointer_modifier_held=False
-    if code==KEY_BINDINGS['collect']:
-        with _ctrl_lock:
-            was_held=_ctrl_held
-            _ctrl_held=False
-            selected=list(_ctrl_buffer.values())
-            _ctrl_buffer.clear()
-        if was_held and selected:
-            with _request_lock:
-                _request_id+=1
-                seq=_request_id
+    if code not in (KEY_BINDINGS['collect'], KEY_BINDINGS['collect_copy']):
+        return
+    with _ctrl_lock:
+        action = _collection_action or 'collect'
+        if code != KEY_BINDINGS[action]:
+            return  # Releasing the other collection key must not end this sweep.
+        was_held=_ctrl_held
+        _ctrl_held=False
+        _collection_action=None
+        selected=list(_ctrl_buffer.values())
+        _ctrl_buffer.clear()
+    if was_held and selected:
+        with _request_lock:
+            _request_id+=1
+            seq=_request_id
+        if action == 'collect_copy':
+            _flush_copy_buffer(selected, seq)
+        else:
             threading.Thread(target=_flush_ctrl_buffer,args=(selected,seq),daemon=True).start()
 
 
 def _make_keyboard_listener(handle_actions=True):
+    swallowed = set()
     def event_filter(msg,data):
         if msg not in (0x100,0x101,0x104,0x105):
             return False
@@ -1661,13 +1797,19 @@ def _make_keyboard_listener(handle_actions=True):
         if handle_actions:
             if code==0x13:
                 if down:
-                    if code in (KEY_BINDINGS['collect'],KEY_BINDINGS['pointer_modifier']):
+                    if code in (KEY_BINDINGS['collect'],KEY_BINDINGS['collect_copy'],KEY_BINDINGS['pointer_modifier']):
                         (_on_key_release if code in _pressed_keys else _on_key_press)(code)
                     else:
                         _on_key_press(code)
                         _on_key_release(code)
             else:
-                (_on_key_press if down else _on_key_release)(code)
+                consumed = (_on_key_press if down else _on_key_release)(code)
+                if down and consumed:
+                    swallowed.add(code)
+        if code in swallowed:
+            if not down:
+                swallowed.discard(code)
+            listener.suppress_event()  # pynput raises; update our state before calling it.
         return False  # The OS receives normal input; avoid duplicate pynput callbacks.
     listener=keyboard.Listener(win32_event_filter=event_filter)
     return listener
@@ -1685,121 +1827,298 @@ _hover = _HoverState()
 _hover_lock = threading.Lock()
 _ctrl_buffer: dict[tuple[str, int, int, int, int], Token] = {}
 
-def _flush_ctrl_buffer(toks: list[Token], seq: int):
+def _collected_text(toks: list[Token]):
+    toks = list(toks)
+    if not toks:
+        return [], "", None
     toks.sort(key=lambda t: (round(t.y1 / 20), t.x1))
-    text = " ".join(t.word for t in toks)
+    # Cursor-based searches may overlap (a later glyph can start another word).
+    # Build each selected source interval once, so sweeping never repeats text.
+    merged = []
+    for item in toks:
+        if merged and item.source is not None and item.source == merged[-1].source:
+            previous = merged[-1]
+            if item.source_offset < previous.source_end:
+                if item.source_end > previous.source_end:
+                    start, end = previous.source_offset, item.source_end
+                    merged[-1] = replace(previous, word=item.source.text[start:end],
+                                         x1=item.source.bbox(start,end)[0], y1=item.source.bbox(start,end)[1],
+                                         x2=item.source.bbox(start,end)[2], y2=item.source.bbox(start,end)[3],
+                                         source_end=end, entry_id=0, candidate_ids=(), definition_ids=(), dictionary_info='')
+                continue
+        merged.append(item)
+    toks = merged
+    parts = []
+    previous = None
+    for item in toks:
+        if previous is not None:
+            # Japanese/Chinese word boundaries do not insert spaces into source.
+            joined = (item.language in ('ja', 'zh') and item.language == previous.language
+                      and abs(item.y1-previous.y1) <= 10)
+            parts.append('' if joined else ' ')
+        parts.append(item.word)
+        previous = item
+    text = ''.join(parts)
     token = Token(text, min(t.x1 for t in toks), min(t.y1 for t in toks),
                   max(t.x2 for t in toks), max(t.y2 for t in toks))
+    return toks, text, token
+
+
+def _queue_copy(text, token, seq=None):
+    if text:
+        _clipboard_requests.put((text, token, seq))
+
+
+def _copy_hovered_word():
+    with _hover_lock:
+        token = _hover.token
+    if token is None or not token.word:
+        return False
+    _queue_copy(token.word, token)
+    return True
+
+
+def _flush_copy_buffer(toks, seq):
+    _, text, token = _collected_text(toks)
+    if token is not None:
+        _queue_copy(text, token, seq)
+
+
+def _flush_ctrl_buffer(toks: list[Token], seq: int):
+    toks, text, token = _collected_text(toks)
+    if token is None:
+        return
+    reading_text = ''
+    if _word_dictionary is not None and all(t.language == 'ja' for t in toks):
+        try:
+            spoken = [_word_dictionary.pronounce(t.word, t.entry_id) for t in toks]
+            if all(p is not None for p in spoken):
+                reading_text = ('ひらがな: '+''.join(p.hiragana for p in spoken)
+                                +'\nRomaji: '+' '.join(p.romaji for p in spoken))
+        except Exception as error:
+            print(f'Japanese reading unavailable: {error}')
+    if reading_text:
+        _set_lookup_result(token, seq, reading_text+'\n\n'+tr('translation_waiting'), pinned=True)
     meaning = translate(text, request_id=seq)
-    _set_lookup_result(token, seq, meaning, pinned=bool(meaning))
+    shown = reading_text+'\n\nDeepL: '+(meaning or tr('no_new_result')) if reading_text else meaning
+    _set_lookup_result(token, seq, shown, pinned=bool(shown))
 
 # ─── Tkinter UI ───────────────────────────────────────────────────────────────
 class KeyboardSettings(tk.Frame):
-    def __init__(self,parent,config_path=CONFIG_PATH):
+    def __init__(self, parent, config_path=CONFIG_PATH):
         from tkinter import ttk
         super().__init__(parent)
-        self.config_path=Path(config_path)
-        self.fields={a:tk.IntVar(self,value=k) for a,k in KEY_BINDINGS.items()}
-        self.buttons={}
-        self.capture_action=None
-        self.status=tk.StringVar(self,value='Click a key button, then press and release a keyboard key.')
-        ttk.Label(self,text=f'{APP_NAME} — Controls',font=('Segoe UI',14,'bold')).pack(anchor='w')
-        ttk.Label(self,text='Click the button next to an action to choose its key.\n'
-                  'Minimise this window or return to your game to use the hotkeys.',
-                  wraplength=680).pack(anchor='w',pady=(8,12))
-        tabs=ttk.Notebook(self)
-        tabs.pack(fill='both',expand=True)
-        for title,actions in (
-            ('Actions',[a for a in DEFAULT_BINDINGS if not a.startswith('pointer_')]),
-            ('Pointer',[a for a in DEFAULT_BINDINGS if a.startswith('pointer_')]),
+        self.config_path = Path(config_path)
+        self.i18n = UiBindings(self)
+        self.fields = {a: tk.IntVar(self, value=k) for a, k in KEY_BINDINGS.items()}
+        self.buttons = {}
+        self.capture_action = None
+        self.status = self.i18n.variable('key_hint')
+        self.i18n.add(lambda: parent.title(tr('controls_title', app=APP_NAME)))
+        self.i18n.text(ttk.Label(self, font=('Segoe UI', 14, 'bold')),
+                       'controls_title', app=APP_NAME).pack(anchor='w')
+        language_bar = ttk.Frame(self)
+        language_bar.pack(fill='x', pady=(8, 0))
+        self.i18n.text(ttk.Label(language_bar), 'interface_language').pack(side='left')
+        self.ui_language = tk.StringVar(self, value=UI_LANGUAGES[current_language()])
+        ui_selector = ttk.Combobox(language_bar, state='readonly', textvariable=self.ui_language,
+                                   values=list(UI_LANGUAGES.values()), width=20)
+        ui_selector.pack(side='left', padx=10)
+        ui_selector.bind('<<ComboboxSelected>>', self._set_interface_language)
+        self.i18n.add(lambda: self.ui_language.set(UI_LANGUAGES[current_language()]))
+        self.i18n.text(ttk.Label(self, wraplength=740), 'interface_help').pack(anchor='w', pady=(3, 4))
+        self.i18n.text(ttk.Label(self, wraplength=740), 'controls_help').pack(anchor='w', pady=(4, 6))
+        self.i18n.text(ttk.Label(self, wraplength=740), 'copy_hint').pack(anchor='w', pady=(0, 8))
+        tabs = self.tabs = ttk.Notebook(self)
+        tabs.pack(fill='both', expand=True)
+        for title, actions in (
+            ('actions', [a for a in DEFAULT_BINDINGS if not a.startswith('pointer_')]),
+            ('pointer', [a for a in DEFAULT_BINDINGS if a.startswith('pointer_')]),
         ):
-            page=ttk.Frame(tabs,padding=12)
-            tabs.add(page,text=title)
-            page.columnconfigure(0,weight=1)
-            for row,action in enumerate(actions):
-                ttk.Label(page,text=ACTION_LABELS[action],wraplength=430).grid(
-                    row=row,column=0,sticky='w',padx=(0,12),pady=7)
-                button=ttk.Button(page,width=21,command=lambda a=action:self.begin_capture(a))
-                button.grid(row=row,column=1,sticky='e',pady=7)
-                self.buttons[action]=button
-        ttk.Label(self,text='The virtual pointer is for games/VNs that hide or lock the mouse cursor.',
-                  wraplength=680).pack(anchor='w',pady=(10,6))
-        ttk.Label(self,textvariable=self.status,wraplength=680).pack(anchor='w',pady=(0,8))
-        buttons=ttk.Frame(self)
+            page = ttk.Frame(tabs, padding=12)
+            tabs.add(page)
+            self.i18n.add(lambda page=page, title=title: tabs.tab(page, text=tr(title)))
+            page.columnconfigure(0, weight=1)
+            for row, action in enumerate(actions):
+                self.i18n.text(ttk.Label(page, wraplength=490), 'action_' + action).grid(
+                    row=row, column=0, sticky='w', padx=(0, 12), pady=5)
+                button = ttk.Button(page, width=21, command=lambda a=action: self.begin_capture(a))
+                button.grid(row=row, column=1, sticky='e', pady=5)
+                self.buttons[action] = button
+        page = ttk.Frame(tabs, padding=12)
+        tabs.add(page)
+        self.i18n.add(lambda page=page: tabs.tab(page, text=tr('reading')))
+        self.i18n.text(ttk.Label(page, font=('Segoe UI', 11, 'bold'), wraplength=730),
+                       'reading_title').pack(anchor='w', pady=(0, 10))
+        self.reading_language = tk.StringVar(self)
+        self.reading_selector = ttk.Combobox(page, state='readonly', textvariable=self.reading_language, width=26)
+        self.reading_selector.pack(anchor='w')
+        self.i18n.add(self._refresh_reading_options)
+        self.reading_selector.bind('<<ComboboxSelected>>', self._set_reading_language)
+        self.i18n.text(ttk.Label(page, wraplength=730, justify='left'), 'reading_help').pack(
+            anchor='w', pady=(10, 0))
+        self.i18n.text(ttk.Button(page, command=self._open_dictionaries), 'dictionaries_button').pack(
+            anchor='w', pady=(12, 0))
+        page = ttk.Frame(tabs, padding=12)
+        tabs.add(page)
+        self.i18n.add(lambda page=page: tabs.tab(page, text=tr('pause_tab')))
+        self.i18n.text(ttk.Label(page, font=('Segoe UI', 11, 'bold')), 'pause_title').pack(anchor='w')
+        self.i18n.text(ttk.Label(page, wraplength=730, justify='left'), 'pause_help').pack(
+            anchor='w', pady=(10, 14))
+        self.pause_text = self.i18n.variable('pause_unavailable')
+        ttk.Label(page, textvariable=self.pause_text, wraplength=730).pack(anchor='w', pady=(0, 12))
+        self.last_external_pid = None
+        self.last_external_name = ''
+        self.pause_button = ttk.Button(page,
+            command=lambda: _pause_controller.toggle(self.last_external_pid) if _pause_controller else None)
+        self.i18n.text(self.pause_button, 'pause_last').pack(anchor='w')
+        self.i18n.text(ttk.Label(self, wraplength=740), 'virtual_hint').pack(anchor='w', pady=(10, 6))
+        ttk.Label(self, textvariable=self.status, wraplength=740).pack(anchor='w', pady=(0, 8))
+        buttons = ttk.Frame(self)
         buttons.pack(fill='x')
-        ttk.Button(buttons,text='Defaults',command=self.restore_defaults).pack(side='left')
-        ttk.Button(buttons,text='Save',command=self.save_values).pack(side='left',padx=8)
-        ttk.Button(buttons,text='Minimise',command=parent.iconify).pack(side='right')
-        self._refresh_buttons()
-        self.after(25,self._poll_capture)
+        self.i18n.text(ttk.Button(buttons, command=self.restore_defaults), 'defaults').pack(side='left')
+        self.i18n.text(ttk.Button(buttons, command=self.save_values), 'save').pack(side='left', padx=8)
+        self.i18n.text(ttk.Button(buttons, command=parent.iconify), 'minimise').pack(side='right')
+        self.i18n.add(self._refresh_buttons)
+        self.capture_timer = self.after(25, self._poll_capture)
+        self.pause_timer = self.after(100, self._poll_pause_controls)
+        self.bind('<Destroy>', self._destroyed, add='+')
+
+    def _set_interface_language(self, event=None):
+        selected = next(code for code, label in UI_LANGUAGES.items() if label == self.ui_language.get())
+        try:
+            set_language(selected)
+        except (OSError, ValueError) as error:
+            self.ui_language.set(UI_LANGUAGES[current_language()])
+            self.status.message('interface_save_error', error=str(error))
+            return
+        self.i18n.refresh()
+        self.status.message('interface_saved')
+
+    def _refresh_reading_options(self):
+        self.reading_codes = ('auto', 'ja', 'ko', 'zh')
+        self.reading_labels = tuple(tr(k) for k in ('auto', 'japanese', 'korean', 'chinese'))
+        self.reading_selector.configure(values=self.reading_labels)
+        self.reading_language.set(self.reading_labels[self.reading_codes.index(_reading_language)])
+
+    def _set_reading_language(self, event=None):
+        try:
+            code = self.reading_codes[self.reading_labels.index(self.reading_language.get())]
+            _save_reading_language(code)
+            self.status.message('reading_saved')
+        except (OSError, ValueError) as error:
+            self.status.message('reading_save_error', error=str(error))
+
+    def _open_dictionaries(self):
+        if _word_dictionary is None:
+            self.status.message('start_full_app')
+            return
+        from dictionary_viewer import DictionaryViewer
+        with _hover_lock:
+            token = _hover.lookup_target.token if _hover.lookup_target is not None else _hover.token
+        viewer = DictionaryViewer(self, _word_dictionary, token.word if token else '',
+                                  token.language if token and token.language else 'ja',
+                                  on_import=_dictionaries_changed)
+        _bind_settings_focus(viewer)
+
+    def _poll_pause_controls(self):
+        if _pause_controller is not None:
+            pid = foreground_pid()
+            if pid and pid != os.getpid() and pid != self.last_external_pid:
+                self.last_external_pid = pid
+                try:
+                    self.last_external_name = process_name(pid)
+                except OSError:
+                    self.last_external_name = tr('process_named', pid=pid)
+            status = _pause_controller.status
+            if status.message_key:
+                self.pause_text.message(status.message_key, **dict(status.message_values))
+            else:
+                self.pause_text.set(status.message)
+            name = status.name if status.paused else self.last_external_name
+            self.pause_button.configure(text=tr('resume_named' if status.paused else 'pause_named', name=name)
+                                        if name else tr('pause_last'),
+                                        state='normal' if status.paused or self.last_external_pid else 'disabled')
+        else:
+            self.pause_button.configure(state='disabled')
+        self.pause_timer = self.after(250, self._poll_pause_controls)
 
     def _refresh_buttons(self):
-        for action,button in self.buttons.items():
-            button.configure(text='Press a key...' if action==self.capture_action else display_key(self.fields[action].get()))
+        for action, button in self.buttons.items():
+            button.configure(text=tr('press_key') if action == self.capture_action
+                             else display_key(self.fields[action].get()))
 
-    def begin_capture(self,action):
-        if self.capture_action==action:
+    def begin_capture(self, action):
+        if self.capture_action == action:
             _key_capture.cancel()
-            self.capture_action=None
-            self.status.set('Key capture cancelled.')
+            self.capture_action = None
+            self.status.message('key_cancelled')
         else:
             _key_capture.begin(held_keys=_currently_down_keys())
-            self.capture_action=action
-            self.status.set('Press and release one key. Click this button again to cancel.')
+            self.capture_action = action
+            self.status.message('key_capture')
         self._refresh_buttons()
 
     def process_capture(self):
-        code=_key_capture.poll()
+        code = _key_capture.poll()
         if code is None:
             if self.capture_action is not None and not _key_capture.active:
-                self.capture_action=None
-                self.status.set('Key capture cancelled.')
+                self.capture_action = None
+                self.status.message('key_cancelled')
                 self._refresh_buttons()
             return
-        action=self.capture_action
-        self.capture_action=None
+        action = self.capture_action
+        self.capture_action = None
         if action is not None:
-            duplicate=next((a for a,v in self.fields.items() if a!=action and normalize_key(v.get())==code),None)
+            duplicate = next((a for a, v in self.fields.items()
+                              if a != action and normalize_key(v.get()) == code), None)
             if duplicate:
-                self.status.set(f'{display_key(code)} is already assigned to {ACTION_LABELS[duplicate]}. Choose another key.')
+                self.status.message('key_duplicate', key=display_key(code), action=lambda: tr('action_' + duplicate))
             else:
                 self.fields[action].set(code)
-                self.status.set(f'{ACTION_LABELS[action]}: {display_key(code)}. Click Save to apply.')
-                if code==0x13 and action in ('collect','pointer_modifier'):
-                    self.status.set('Pause: tap once to start, again to stop. Click Save to apply.')
+                self.status.message('key_selected', action=lambda: tr('action_' + action), key=display_key(code))
+                if code == 0x13 and action in ('collect', 'collect_copy', 'pointer_modifier'):
+                    self.status.message('key_pause_hold')
         self._refresh_buttons()
 
     def _poll_capture(self):
         self.process_capture()
-        self.after(25,self._poll_capture)
+        self.capture_timer = self.after(25, self._poll_capture)
 
     def save_values(self):
         global KEY_BINDINGS
         from tkinter import messagebox
-        KeyboardSettings.process_capture(self)
+        self.process_capture()
         if self.capture_action is not None:
-            self.status.set('Finish or cancel key capture before saving.')
+            self.status.message('finish_capture')
             return
         try:
-            bindings=save_bindings(self.config_path,{a:v.get() for a,v in self.fields.items()})
-        except (OSError,ValueError) as error:
-            self.status.set('Not saved.')
-            messagebox.showerror('Cannot save',str(error),parent=self)
+            bindings = save_bindings(self.config_path, {a: v.get() for a, v in self.fields.items()})
+        except (OSError, ValueError) as error:
+            self.status.message('not_saved')
+            messagebox.showerror(tr('cannot_save'), str(error), parent=self)
             return
-        KEY_BINDINGS=bindings
+        KEY_BINDINGS = bindings
         _reset_keyboard_state()
-        for action,key in bindings.items():
+        for action, key in bindings.items():
             self.fields[action].set(key)
         self._refresh_buttons()
-        self.status.set(f'Saved and applied. Minimise this window to use {APP_NAME}.')
+        self.status.message('keys_saved', app=APP_NAME)
 
     def restore_defaults(self):
         _key_capture.cancel()
-        self.capture_action=None
-        for action,key in DEFAULT_BINDINGS.items():
+        self.capture_action = None
+        for action, key in DEFAULT_BINDINGS.items():
             self.fields[action].set(key)
         self._refresh_buttons()
-        self.status.set('Defaults selected. Click Save to apply.')
+        self.status.message('defaults_selected')
+
+    def _destroyed(self, event):
+        if event.widget is self:
+            for timer in (self.capture_timer, self.pause_timer):
+                if timer is not None:
+                    self.after_cancel(timer)
+            _key_capture.cancel()
 
 
 def _bind_settings_focus(root):
@@ -1807,7 +2126,7 @@ def _bind_settings_focus(root):
     def update():
         try:
             focused = root.focus_displayof()
-            if focused is None or focused.winfo_toplevel() is not root:
+            if focused is None:
                 _key_capture.cancel()
                 _editing_keys.clear()
         except tk.TclError:
@@ -1829,9 +2148,10 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"{APP_NAME} — Controls")
-        self.geometry("750x540")
-        self.minsize(700, 520)
-        KeyboardSettings(self).pack(fill="both", expand=True, padx=16, pady=16)
+        self.geometry("860x780")
+        self.minsize(800, 740)
+        self.controls = KeyboardSettings(self)
+        self.controls.pack(fill="both", expand=True, padx=16, pady=16)
         _bind_settings_focus(self)
         self.protocol("WM_DELETE_WINDOW", _exit_requested.set)
 
@@ -1849,6 +2169,7 @@ class App(tk.Tk):
         self._pointer_drawn_at = None
         self._last_hit = None
         self._rendered = (None, "")
+        self._copy_notice = None
         self.after(0, self._ui_tick)
 
     def destroy(self):
@@ -1952,10 +2273,28 @@ class App(tk.Tk):
             self._pointer.withdraw()
             self._pointer_drawn_at = None
 
+    def _process_clipboard_requests(self):
+        for _ in range(16):
+            try:
+                text, token, seq = _clipboard_requests.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                set_clipboard_text(text, owner=self.winfo_id())
+                message = tr('copy_done')
+                self.controls.status.message('copy_done')
+            except Exception as error:
+                message = tr('copy_failed', error=str(error))
+                self.controls.status.message('copy_failed', error=str(error))
+            self._copy_notice = (text, time.monotonic() + 1.8, message)
+            if seq is not None:
+                _set_lookup_result(token, seq, message, pinned=True)
+
     def _ui_tick(self):
         if _exit_requested.is_set():
             self.destroy()
             return
+        self._process_clipboard_requests()
         if self._raw_mouse_input is not None:
             self._raw_mouse_input.sync()
         try:
@@ -1968,7 +2307,7 @@ class App(tk.Tk):
             tokens = _state.tokens
             focus_target = _state.focus_target
             focus_signature = _state.focus_signature
-        hit = _hit_token(tokens, point)
+        hit = _hit_token(tokens, point, wait=False)
         with _ctrl_lock:
             if _ctrl_held and hit is not None:
                 _ctrl_buffer[(hit.word, hit.x1, hit.y1, hit.x2, hit.y2)] = hit
@@ -1997,6 +2336,10 @@ class App(tk.Tk):
                 _hover.meaning = ""
             self._last_hit = hit
             rendered = (_hover.token, _hover.meaning)
+        notice = self._copy_notice
+        if notice and time.monotonic() < notice[1] and rendered[0] and rendered[0].word == notice[0]:
+            meaning = rendered[1]
+            rendered = (rendered[0], notice[2] + ('\n\n' + meaning if meaning and meaning != notice[2] else ''))
         if rendered != self._rendered:
             self.update_popup(*rendered)
             self._rendered = rendered
@@ -2064,6 +2407,14 @@ ENGINE_FILES = ('oneocr.dll', 'oneocr.onemodel', 'onnxruntime.dll')
 
 
 def _missing_packages(packages=DEPENDENCIES, report_errors=False):
+    if FROZEN:
+        missing = []
+        for package, module in packages.items():
+            try:
+                importlib.import_module(module)
+            except (ImportError, OSError):
+                missing.append(package)
+        return missing
     missing = []
     for package, module in packages.items():
         result = subprocess.run([sys.executable, '-c', f'import {module}'],
@@ -2077,6 +2428,11 @@ def _missing_packages(packages=DEPENDENCIES, report_errors=False):
 
 
 def _install_python_packages(packages=DEPENDENCIES):
+    if FROZEN:
+        missing = _missing_packages(packages)
+        if missing:
+            raise RuntimeError('Packaged components are missing: ' + ', '.join(missing) + '. Download a fresh application.')
+        return
     missing = _missing_packages(packages)
     if not missing:
         print('[OK] Python packages are already installed.')
@@ -2133,7 +2489,8 @@ def _snipping_tool_locations():
                "Sort-Object Version -Descending | ForEach-Object { $_.InstallLocation }")
     try:
         result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command],
-                                capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30)
+                                capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.TimeoutExpired):
         return []
     return [Path(line.strip()) for line in result.stdout.splitlines() if line.strip()] if result.returncode == 0 else []
@@ -2194,6 +2551,11 @@ def _setup_environment():
         if not (chrome_ok and engine_ok):
             print('[NOT READY] Resolve the missing item above, then run this check again.')
             return 1
+        print('[CHECK] Loading bundled CJK dictionary index...', flush=True)
+        dictionary = WordDictionary()
+        dictionary.pronounce('かな')
+        dictionary.close()
+        print('[OK] Japanese / Korean / Chinese dictionaries are ready offline.')
     except (OSError, subprocess.SubprocessError) as error:
         print('[ERROR] Setup did not finish: ' + str(error))
         return 1
@@ -2203,9 +2565,9 @@ def _setup_environment():
 
 # ─── Main ─────────────────────────────────────────────────────────────────────
 def main():
-    global KEY_BINDINGS, mss, np, keyboard
+    global KEY_BINDINGS, mss, np, keyboard, _reading_language, _word_dictionary, _pause_controller
     import argparse
-    parser = argparse.ArgumentParser(description=f'{APP_NAME} — one-file application')
+    parser = argparse.ArgumentParser(description=f'{APP_NAME} — OneOCR + local dictionary word matching')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--setup', action='store_true', help='check/install missing dependencies')
     mode.add_argument('--settings', action='store_true', help='edit keys without starting OCR')
@@ -2215,6 +2577,7 @@ def main():
     if os.name != 'nt':
         print(f'{APP_NAME} requires Windows. Read README.vi.md / README.md.')
         return 1
+    _reading_language = _load_reading_language()
     try:
         KEY_BINDINGS = load_bindings()
     except (OSError, ValueError) as error:
@@ -2227,8 +2590,8 @@ def main():
     if args.settings:
         root = tk.Tk()
         root.title(f'{APP_NAME} — Controls')
-        root.geometry('750x540')
-        root.minsize(700, 520)
+        root.geometry('860x780')
+        root.minsize(800, 740)
         KeyboardSettings(root).pack(fill='both', expand=True, padx=16, pady=16)
         _bind_settings_focus(root)
         listener = _make_keyboard_listener(handle_actions=False)
@@ -2261,7 +2624,7 @@ def main():
         print("✅ oneocr import OK")
     except ImportError:
         print("Missing oneocr. Run Check_And_Install.bat.")
-        return
+        return 1
 
     try:
         _get_ocr()
@@ -2269,17 +2632,23 @@ def main():
         print(f"Cannot load the OneOCR engine ({e})")
         print("   Check oneocr.dll / oneocr.onemodel / onnxruntime.dll")
         print("   in C:/Users/<user>/.config/oneocr/.")
-        return
+        return 1
 
     try:
         import pyautogui  # noqa
     except ImportError:
         print("Missing PyAutoGUI. Run Check_And_Install.bat.")
-        return
+        return 1
 
+    try:
+        _word_dictionary = WordDictionary()
+    except Exception as error:
+        print(f'Cannot load bundled CJK dictionaries: {error}')
+        print('Keep cjk_words.py, data/ and the Python file together. Run Check_And_Install.bat.')
+        return 1
+    print('Local dictionary engine ready. Translation caching is disabled.')
+    _pause_controller = PauseController()
     # Start the UI first; browser initialization runs independently of OCR.
-    print(f"📦 Cache DB: {DB_PATH}")
-
     app = App()
     if TRANSLATE_BACKEND == "deepl_web":
         _deepl_web_ensure_worker_started(wait=False)
@@ -2292,10 +2661,13 @@ def main():
     print("   Point at a word to highlight it. Press your lookup key to translate.")
     print(f"   {display_key(KEY_BINDINGS['lookup'])} -> capture fresh pixels and translate the word at the pointer.")
     print("   Translation stays while its word remains in place; changed or moved text dismisses it.")
+    print("   Ctrl+C -> copy the highlighted word.")
+    print(f"   Hold {display_key(KEY_BINDINGS['collect_copy'])} and sweep over words; release to copy only.")
     print(f"   {display_key(KEY_BINDINGS['refresh'])} -> refresh screen OCR without translating.")
     print(f"   Hold {display_key(KEY_BINDINGS['collect'])} and sweep over words; release to translate the selection.")
     print(f"   Selection translation closes after moving {POPUP_DISMISS_DISTANCE_PX} px or starting another lookup.")
     print(f"   {display_key(KEY_BINDINGS['toggle_pointer'])} -> virtual pointer for games/VNs that hide or lock the cursor.")
+    print(f"   {display_key(KEY_BINDINGS['toggle_pause'])} -> pause/resume the foreground application.")
     print(f"   {display_key(KEY_BINDINGS['exit'])} -> exit. Change keys in the {APP_NAME} window.\n")
 
     try:
@@ -2305,6 +2677,8 @@ def main():
         _ocr_wakeup.set()
         _key_capture.cancel()
         listener.stop()
+        _pause_controller.close()
+        _word_dictionary.close()
         if app._raw_mouse_input is not None:
             app._raw_mouse_input.close()
 

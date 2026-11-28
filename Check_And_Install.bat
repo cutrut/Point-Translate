@@ -7,6 +7,10 @@ if not exist "point_and_translate.py" (
     echo [ERROR] Put this BAT beside point_and_translate.py.
     goto failed
 )
+for %%F in (cjk_words.py japanese_reading.py ui_i18n.py clipboard_support.py dictionary_importer.py dictionary_viewer.py locales\en.json dictionary_bridge.py dictionary_worker.mjs dictionary_database.mjs process_pause.py data\japanese-romaji.json runtime\node.exe vendor\dictionary_engine\js\language\translator.js data\cjk.sqlite3) do if not exist "%%F" (
+    echo [ERROR] Missing %%F. Extract the complete ZIP including data/.
+    goto failed
+)
 call :find_python
 if defined HD_PY goto check
 where winget.exe >nul 2>&1

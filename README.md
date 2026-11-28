@@ -1,112 +1,239 @@
-# Point & Translate
+# Point & Translate 5.11.0
 
-Point at a word and press `2`. The translation pops up next to it.
+Point at on-screen text and press **2** to look it up beside the pointer.
+Use it in games, visual novels, menus and other Windows applications where text
+cannot be selected. OneOCR reads the screen locally. Bundled dictionaries provide
+offline word recognition for **Japanese, Chinese and Korean**; DeepL provides
+online translation in a separate Chrome window.
 
-Use it to look up words while playing games or reading visual novels in a
-language you're learning. It reads text off the screen, even in menus and
-dialogue boxes where you can't copy it. It's free and runs on Windows.
+[Tiếng Việt](README.vi.md) · [Changes](CHANGELOG.md) · [Testing](TESTING.md)
 
-[Tiếng Việt](README.vi.md)
+## Supported languages and word boundaries
 
-## Language support
+| Source text | How words are selected | Support and limitations |
+| --- | --- | --- |
+| Japanese | Dictionary lookup with Japanese inflection rules | Hiragana and romaji appear with the local definition. Ambiguous readings and unknown names may still be wrong. |
+| Chinese, simplified and traditional | Dictionary matching | Select Chinese explicitly for ambiguous text containing only Han characters. |
+| Korean | Dictionary lookup with Korean inflection rules | Supports the bundled Korean dictionaries, including Korean–Vietnamese definitions. |
+| Other languages, including English and Vietnamese | Native OCR word boxes and whitespace-based splitting | Basic text selection and DeepL requests remain available, but these languages have no dictionary-based word recognition in this app. |
 
-For text OneOCR can read, word lookup works best in languages that use
-spaces between words and rarely write compounds with spaces. The app uses
-word boundaries detected by OCR. When OCR only provides a line of text,
-the app splits it at spaces.
+**Dictionary-based word recognition is supported only for Japanese, Chinese and
+Korean.** It does not imply support for every language that DeepL can translate.
+For other languages, the app treats OCR words / spaces as boundaries rather than
+analysing vocabulary or sentence meaning.
 
-- **Japanese** usually has no spaces between words, so the app has trouble
-  picking out individual words.
-- **Vietnamese** uses spaces between syllables, including within many
-  compound words. Hovering over `học sinh` may select only `học` or `sinh`.
+**Vietnamese compound words are not recognised automatically.** Spaces in
+Vietnamese can separate syllables of the same word: hovering over `học sinh` may
+select `học` or `sinh`, rather than the entire compound. This means automatic
+whole-word lookup does not work reliably for Vietnamese. Similar limitations
+apply to compounds and phrases in other languages that span spaces. Hold **1**
+and sweep across the desired pieces to translate a larger selection manually.
+Hold **3** and sweep to copy the selection instead, without a DeepL request.
+Changing the interface language to Vietnamese does not add Vietnamese segmentation.
 
-## Get it running
+Choose **Auto / Japanese / Korean / Chinese** in **Controls → Reading**. Auto uses
+kana and Hangul as evidence. Select the language manually for a Han-only menu if
+Auto chooses incorrectly. The game’s source language, interface language and
+DeepL’s source/target languages are independent settings.
 
-1. Unzip it into a folder you can write to. Keep `point_and_translate.py`
-   and the two BAT files together.
-2. Run `Check_And_Install.bat`. It checks for **Python 3.12 x64**, Python
-   packages, Chrome and the OneOCR engine. It tries to install what's missing.
-   Wait for `[READY]`.
-3. Run `Start_Point_And_Translate.bat`. In the Chrome window for DeepL, pick
-   your source and target languages, complete any verification yourself, and
-   try a short sentence. Leave that Chrome window open.
-4. Minimise **Controls**, go back to the game or app, and try `2` on a word.
+The local engine uses the original upstream Yomitan Translator. Its files have
+project-neutral names (`dictionary_bridge.py`, `dictionary_worker.mjs`,
+`dictionary_database.mjs`, `vendor/dictionary_engine/`); attribution and original
+licenses remain in [THIRD_PARTY.md](THIRD_PARTY.md) and `licenses/`.
+The dictionary core has not been rewritten or re-ranked.
 
-Next time, just run `Start_Point_And_Translate.bat`.
+## Included dictionaries and offline lookup
 
-If you already use Hover Dict, unzip into the old app folder and replace
-`Check_And_Install.bat` when asked. Start it with the new launcher to pick up
-your saved keys, translation cache and Chrome session.
+This package contains **four** dictionaries and their prebuilt SQLite database:
 
-### From CMD
+| Dictionary | Language | Term rows |
+| --- | --- | ---: |
+| Jitendex | Japanese | 437,367 |
+| KRDICT VI | Korean → Vietnamese | 91,481 |
+| STDICT | Korean | 850,429 |
+| CC-CEDICT | Chinese | 203,537 |
 
-Open the app folder in File Explorer, type `cmd` in the address bar, and
-press Enter. Run these one at a time, waiting for `[READY]` after the first:
+Counts include spelling and reading variants, not unique vocabulary items.
+The database is approximately 669 MB before ZIP compression. The Windows ZIP
+also bundles Node.js; no browser extension or separate Node installation is
+needed. The Windows application also embeds CPython and its Python packages.
+Chrome and a matching local OneOCR engine are needed for their respective features.
+
+On lookup, a local dictionary preview appears before the fresh DeepL result.
+Japanese readings preserve visible inflections, such as
+`学校 → がっこう → gakkou` and `食べました → たべました → tabemashita`.
+Unknown kanji readings are left unavailable. Other candidates remain in the
+engine’s original order. Dictionary results are not semantic sentence parsing:
+`今日は` can prefer the greeting, and rare headwords can outrank an intended verb.
+Moving within a resolved word reuses its span; ambiguous or unknown text can
+still produce incorrect boundaries. OCR geometry is interpolated inside a
+single wide native OCR box, so its character positions are estimates.
+
+Open **Controls → Reading → Dictionaries** to:
+
+- Search offline and scroll through full meanings and sources.
+- View installed dictionary names and entry counts.
+- Add Japanese, Chinese or Korean **Yomitan/Yomichan v3 ZIP dictionaries** without
+  extracting them. Select their source language and optionally prioritise them.
+- Cancel an unfinished import. Imports are transactional; existing dictionaries
+  remain installed if an import fails or is cancelled.
+
+Term banks, structured text definitions, frequency/reading metadata, tags and
+Han-character banks are supported. Embedded dictionary pictures and audio are
+not rendered. The app rejects duplicate titles and unsupported or malformed
+archives. Large imports run in the background. A successful import is normally
+applied immediately; if the worker cannot reload, the window asks for a restart.
+Custom dictionaries are stored separately in `data/custom.sqlite3`.
+
+## Windows release: one application
+
+The release ZIP contains exactly **one file: `Point-Translate.exe`**.
+Extract it and double-click it on Windows 10/11 x64. The application contains
+**CPython 3.12.10, Tcl/Tk, the Python packages, Node and all four dictionaries**.
+You do not need Python installed, a BAT launcher, pip or a PowerShell installer.
+
+A preparation window appears while the offline dictionary is unpacked on the
+first launch. Writable data is kept in `%LOCALAPPDATA%\PointTranslate\app`;
+updates preserve hotkeys, interface language, custom dictionaries and the browser
+profile. Temporary runtime files are managed by the application bundle.
+
+The Controls window opens independently of OCR and Chrome. OCR reuses the matching
+`oneocr.dll`, `oneocr.onemodel` and `onnxruntime.dll` from your local Snipping Tool
+or `%USERPROFILE%\.config\oneocr`. If unavailable, **Components** explains the
+problem and provides **Retry OCR** and a Snipping Tool Store button. The local
+dictionary window remains available. These Microsoft OCR files and Chrome are
+not embedded. For DeepL, install Chrome and keep its dedicated window open;
+complete any verification and choose the translation languages there.
+
+This release replaces the faulty 5.10 self-extracting installer. It uses a
+PyInstaller application bootloader with an embedded Python runtime.
+**Native Windows startup, hooks and OCR still require Windows verification**;
+archive checks on Linux do not establish that the EXE runs on a particular PC.
+
+### Running or developing from source
+
+The separate full-source ZIP includes the original launchers and development
+files. Extract the whole source tree, then run:
 
 ```bat
 Check_And_Install.bat
 Start_Point_And_Translate.bat
 ```
 
-To install the Python packages by hand, run
-`py -3.12 -m pip install --user -r requirements.txt`. The checker handles
-Chrome and the OneOCR engine separately.
+For settings without OCR, use `Start_Point_And_Translate.bat settings`.
+For manual packages, use `py -3.12 -m pip install --user -r requirements.txt`.
+Build inputs and the reproducible one-file build command are in
+[tools/WINDOWS_BUILD.md](tools/WINDOWS_BUILD.md).
 
-## Keys
+## Interface languages
 
-| Key | What it does |
+**English is the default on a fresh installation**, regardless of the Windows
+locale. Use the **Interface language** selector at the top of Controls:
+
+English · Tiếng Việt · 日本語 · 简体中文 · 한국어 · Español · Français · Deutsch
+
+The choice is saved in `ui_settings.json`. Controls, dictionary windows, labels
+and status messages update without restarting or discarding unsaved key edits.
+Changing UI language does not alter dictionary definitions, OCR language choice,
+or the translation languages selected in DeepL. Technical diagnostics and
+underlying system errors may appear in English.
+
+## Default controls
+
+| Key / action | Result |
 | --- | --- |
-| Point at a word | Highlight it |
-| `2` | Read and translate the word at the pointer |
-| Hold `1`, sweep over words, then release | Translate the words you picked |
-| `3` | Scan the screen again |
-| `F8` | Toggle a separate pointer if the game hides or locks the mouse |
-| Left `Alt` + arrows | Nudge the separate pointer |
-| `Esc` | Close Point & Translate |
+| Move the pointer over text | Highlight the recognised word |
+| **2** | Look up and translate the word |
+| Hold **1**, sweep across words, then release | Translate the collected selection |
+| **Ctrl+C** | Copy the currently highlighted word |
+| Hold **3**, sweep across words, then release | Copy the collected selection without translating |
+| **F7** | Refresh screen OCR |
+| **F8** | Toggle the separate virtual pointer |
+| Left **Alt** + arrows | Nudge the virtual pointer |
+| **F9** | Pause / resume the foreground application |
+| **Esc** | Exit Point & Translate |
 
-The separate pointer moves with your mouse. The game keeps control of its
-own cursor and camera.
+**Ctrl+C copies the exact on-screen text**, not the dictionary lemma, reading or
+translation. It only handles the shortcut when a word is highlighted. With no
+highlight, and while editing the app’s Controls/dictionary windows, normal Ctrl+C
+is left to the foreground application. A brief confirmation appears after copying.
+The copy-only sweep uses the same ordering, deduplication and CJK joining as the
+translate sweep. It never sends that selection to DeepL.
 
-To change a key, open **Actions** or **Pointer** in **Controls**. Click the
-current key, press and release the new one, then hit **Save**. Click the
-same button or switch windows to cancel. **Defaults** followed by **Save**
-brings back the original keys.
+The new **copy sweep** action is configurable in Controls. Existing saved keys
+are preserved. If a saved binding already occupies `3`, the new action receives
+an unused key; inspect Controls or choose Defaults then Save to use the new layout.
 
-Each action takes one key, and each key can only be assigned once. The game
-still gets your keypresses. If you bind a modifier like Ctrl, the action
-also fires when you use Ctrl in a shortcut. For a hold action bound to
-`Pause`, tap once to start and once to stop. [Windows key limits](https://learn.microsoft.com/en-us/windows/powertoys/keyboard-manager)
+Change bindings in **Actions** or **Pointer**. Click a binding button, press and
+release the new key, then click **Save**. Click again or switch windows to cancel
+capture. Each action accepts one key, and keys cannot be shared between actions.
+Hotkeys pause while Controls has focus, except resuming an already paused app.
+**Minimise** keeps the app running; closing Controls exits. If `Pause` is assigned
+to a hold action, tap once to start and again to stop.
 
-Hotkeys pause while **Controls** has focus. **Minimise** keeps the app running,
-and **X** closes it. To open just the settings, run
-`Start_Point_And_Translate.bat settings` in CMD.
+The virtual pointer is useful when a game hides or locks its own mouse cursor.
+The game keeps control of its native cursor and camera.
 
-## If it gets stuck
+**F9 pauses one Windows process**, not a process tree or an online server.
+Press it again to resume that same process, including after Alt-Tab. A separate
+guardian resumes it on normal app shutdown or unexpected owner exit. Windows or
+anti-cheat restrictions can deny access; failures are shown in Controls / CMD.
+Compatibility must be tested for each game. Elden Ring pause support has not
+been validated on Windows in this release.
 
-- **Setup stopped.** Read the error in CMD. If WinGet is missing, install
-  Python 3.12 x64 with Python Launcher and Tcl/Tk, plus Chrome. Then run the
-  checker again. [Python](https://www.python.org/downloads/windows/) · [Chrome](https://www.google.com/chrome/)
-- **OneOCR files are missing.** The checker tries to get them from Snipping
-  Tool or install/update it through Microsoft Store. For manual setup, put
-  a matching x64 set of `oneocr.dll`, `oneocr.onemodel` and `onnxruntime.dll`
-  in `%USERPROFILE%\.config\oneocr\`, then rerun the checker. [OneOCR setup](https://github.com/AuroraWright/oneocr)
-- **DeepL is stuck.** Check the Chrome window for verification, double-check
-  the languages, and read any error in CMD.
-- **Overlay missing in a game.** Try **Borderless Windowed**.
-  **Hearts of Iron IV (HOI4)** is a known incompatibility.
-- **Changed languages or translation backend.** Close the app and delete
-  `hover_dict_cache.db`. The cache uses the original text to find translations.
+## Upgrade and saved files
 
-## What it saves
+Close the old app before upgrading. For the one-EXE release, user settings and custom dictionaries in
+`%LOCALAPPDATA%\PointTranslate\app` are preserved. To migrate from a source/BAT
+installation, run the EXE once, close it, then copy your
+`keybindings.json`, `word_settings.json`, `ui_settings.json`, `BotChromeProfile/`
+and `data/custom.sqlite3` from the closed old app into that working folder if you want to keep them.
+The executable payload contains no personal configuration, browser profile or custom
+dictionary database. Do not overwrite your custom database with another one.
+When moving a custom database, close the old app first so SQLite can finish its
+WAL writes. The old translation cache is no longer used.
 
-OneOCR reads the screen locally. The text you look up goes to DeepL.
-`keybindings.json` holds your keys, `hover_dict_cache.db` holds translations,
-and `BotChromeProfile/` holds the app's separate Chrome session.
-OCR and translation settings are near the top of `point_and_translate.py`.
+- `keybindings.json`: hotkeys.
+- `word_settings.json`: Japanese / Korean / Chinese recognition preference.
+- `ui_settings.json`: interface language; absent means English.
+- `BotChromeProfile/`: the dedicated DeepL Chrome session.
+- `data/cjk.sqlite3`: bundled dictionaries.
+- `data/custom.sqlite3`: dictionaries you import yourself.
 
----
+Dictionary matches may be reused locally for responsiveness. **DeepL translations
+are never stored or reused:** each lookup clears old input/output and submits a
+fresh request. Only translation requests send selected text to DeepL. **Ctrl+C and the copy-only
+sweep keep text local.** Screen OCR and dictionaries run locally.
 
-Source and docs are MIT licensed. Third-party components have their own terms.
-Native Windows and game testing are still pending. [Test checklist](TESTING.md)
+## Troubleshooting and test status
 
-5.3.3 Simple · [Changes](CHANGELOG.md) · [MIT License](LICENSE)
+- **Application startup fails:** details are saved to
+  `%LOCALAPPDATA%\PointTranslate\app\startup-error.log`. The EXE contains Python.
+  Source-mode setup errors are reported in the CMD window.
+- **OneOCR engine files are missing:** the checker looks in Snipping Tool and
+  may request Microsoft Store installation/update. For manual setup, put a
+  matching x64 set of `oneocr.dll`, `oneocr.onemodel` and `onnxruntime.dll` in
+  `%USERPROFILE%\.config\oneocr\`, then use **Components → Retry OCR** in the app.
+- **Missing module / worker / translations:** reopen the EXE to restore missing
+  core files. For source mode, extract the complete source archive.
+- **DeepL is stuck:** check its Chrome window, verification and translation
+  language choices. Old output is discarded if the page cannot clear it.
+- **No overlay in a game:** try Borderless Windowed. **Hearts of Iron IV (HOI4)
+  is a known incompatibility.** Do not assume every game supports the overlay.
+- **Word boundaries look wrong:** check OCR quality and the Reading setting.
+  Vietnamese compounds and other spaced phrases have the limitation described
+  above; adding CJK dictionaries does not enable those languages.
+
+See [TESTING.md](TESTING.md) for automated results and the native Windows checklist.
+Windows keyboard hooks, live OneOCR, Chrome/DeepL and game compatibility still
+require native Windows testing; a passed code test does not establish them.
+
+## Source and licenses
+
+The full source archive includes the application data/runtime plus development tools
+and tests. Python: `py -3.12 -m unittest discover -s tests -v`.
+For the independent JS reference comparison, run `npm ci --prefix tests`, then
+`runtime\node.exe tests\engine_parity.mjs`.
+
+GPL-3.0-or-later; original MIT notice and third-party licenses are retained.
+See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md).

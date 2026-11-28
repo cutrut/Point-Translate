@@ -1,8 +1,14 @@
 __pycache__/
 *.py[cod]
 keybindings.json
+word_settings.json
+.word-settings-*.tmp
 .keybindings-*.tmp
 hover_dict_cache.db*
 BotChromeProfile/
 *.dll
 *.onemodel
+
+node_modules/
+*.build.sqlite3
+tests/parity-mismatch.json
