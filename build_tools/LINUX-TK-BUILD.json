@@ -1,0 +1,7 @@
+{
+  "python_source": "https://github.com/python/cpython/tree/v3.12.10/Modules",
+  "tk": "8.6.16",
+  "tcl": "8.6.16",
+  "linux_extension_sha256": "1e93ea22a879a90646cdb011fe1562bab552833416447ce6ccd75e3c9b701926",
+  "build": "gcc -shared -fPIC -O2; Python 3.12 headers, Tcl/Tk 8.6 development headers; default Tcl_AppInit; linked system libtk8.6.so, libtcl8.6.so; Xft/fontconfig"
+}
