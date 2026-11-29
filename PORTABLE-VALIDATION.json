@@ -1,0 +1,119 @@
+{
+  "version": "5.11.3",
+  "bundled_dictionaries": [
+    {
+      "language": "ja",
+      "title": "Jitendex",
+      "file": "jitendex-yomitan.zip",
+      "url": "https://github.com/stephenmk/stephenmk.github.io/releases/download/2026.11.23.0/jitendex-yomitan.zip",
+      "priority": 0,
+      "license": "https://creativecommons.org/licenses/by-sa/4.0/",
+      "sha256": "18d1821d46047dcdeebe6d57a5bd2aade2490fe18251ff1159d584b93a035e1e",
+      "terms": 437367,
+      "yomitan_index": {
+        "title": "Jitendex.org [2026-11-23]",
+        "author": "Stephen Kraus",
+        "sequenced": true,
+        "format": 3,
+        "url": "https://jitendex.org",
+        "isUpdatable": true,
+        "indexUrl": "https://jitendex.org/static/yomitan.json",
+        "downloadUrl": "https://github.com/stephenmk/stephenmk.github.io/releases/latest/download/jitendex-yomitan.zip",
+        "sourceLanguage": "ja",
+        "targetLanguage": "en",
+        "description": "Jitendex is updated with new content at least once a month. Click the 'Check for Updates' button in the Yomitan 'Dictionaries' menu to upgrade to the latest version.\n\nIf Jitendex is useful for you, please consider giving the project a star on GitHub. You can also leave a tip on Ko-fi.\nVisit https://ko-fi.com/jitendex\n\nMany thanks to everyone who has helped to fund Jitendex.\n\n• epistularum\n• 昭玄大统\n• Maciej Jur\n• Ian Strandberg\n• Kip\n• Lanwara\n• Sky\n• Adam\n• Emanuel\n• Moe sensei\n• Abood\n• Wunkus\n• Vincent\n• kaZ\n• Orly\n• vash\n• randxalthor\n• usernamesdavid\n• carlota\n• And all supporters who have donated anonymously",
+        "attribution": "© CC BY-SA 4.0 Stephen Kraus 2023-2026\n\nYou are free to use, modify, and redistribute Jitendex files under the terms of the Creative Commons Attribution-ShareAlike License (V4.0)\n\nJitendex includes material from several copyrighted sources in compliance with the terms and conditions of those projects.\n\n• JMdict (EDICT, etc.) dictionary data is provided by the Electronic Dictionaries Research Group. Visit edrdg.org for more information.\n• Example sentences (Japanese and English) are provided by Tatoeba (https://tatoeba.org/). This data is licensed CC BY 2.0 FR.",
+        "revision": "2026.11.23.0"
+      }
+    },
+    {
+      "language": "ko",
+      "title": "KRDICT EN",
+      "file": "KO-EN.KRDICT.No.Examples.zip",
+      "url": "https://github.com/Lyroxide/yomitan-ko-dic/releases/download/1.0.0/KO-EN.KRDICT.No.Examples.zip",
+      "priority": 0,
+      "license": "https://creativecommons.org/licenses/by-sa/2.0/kr/",
+      "sha256": "c7aeb60823781388e68e941ece27694e09b868aa1832a980a116874d4dad07cf",
+      "terms": 91481,
+      "yomitan_index": {
+        "title": "KRDICT EN",
+        "targetLanguage": "ko",
+        "format": 3,
+        "revision": "krdict_ko-en_0924",
+        "sequenced": false,
+        "author": "Lyroxide",
+        "url": "https://krdict.korean.go.kr/eng/mainAction",
+        "description": "Build Date: 20240812",
+        "attribution": "세계인이 누리는 한국어 학습사전 by 국립국어원 is licensed under CC BY-SA 2.0 KR. https://krdict.korean.go.kr/kor/kboardPolicy/copyRightTermsInfo"
+      }
+    },
+    {
+      "language": "zh",
+      "title": "CC-CEDICT",
+      "file": "CC-CEDICT.zip",
+      "url": "https://github.com/MarvNC/cc-cedict-yomitan/releases/download/2026-11-25/CC-CEDICT.zip",
+      "priority": 0,
+      "license": "https://creativecommons.org/licenses/by-sa/3.0/",
+      "sha256": "de91c3dff1f6e1c6ee6de04633e05e6594e3477aa2fa11e96314f3903315a089",
+      "terms": 203537,
+      "yomitan_index": {
+        "title": "CC-CEDICT [2026-11-24]",
+        "revision": "2026-11-24",
+        "format": 3,
+        "author": "MDBG, CC-CEDICT, Marv",
+        "description": "CC-CEDICT is a continuation of the CEDICT project started by Paul Denisowski in 1997 with the aim to provide a complete downloadable Chinese to English dictionary with pronunciation in pinyin for the Chinese characters.\n    This dictionary for Yomitan was converted from the data available at https://www.mdbg.net/chinese/dictionary?page=cc-cedict using https://github.com/MarvNC/cc-cedict-yomitan and https://github.com/MarvNC/yomichan-dict-builder.",
+        "attribution": "https://cc-cedict.org/wiki/\nThanks go out to everyone who submitted new words or corrections. Special thanks go out to the CC-CEDICT editor team, who spend many hours doing research to maintain a high quality level:\n\ngoldyn_chyld - Matic Kavcic\nrichwarm - Richard Warmington\nvermillion - Julien Baley\nycandau - Yves Candau\nfeilipu\nand the editors who wish to remain anonymous\nSpecial thanks to:\n\nCraig Brelsford, for his extensive list of bird names\nErik Peterson, for his work as the editor of CEDICT\nPaul Andrew Denisowski, the original creator of CEDICT",
+        "url": "https://github.com/MarvNC/cc-cedict-yomitan",
+        "sequenced": true,
+        "isUpdatable": true,
+        "indexUrl": "https://github.com/MarvNC/cc-cedict-yomitan/releases/latest/download/term_index.json",
+        "downloadUrl": "https://github.com/MarvNC/cc-cedict-yomitan/releases/latest/download/CC-CEDICT.zip"
+      }
+    }
+  ],
+  "dictionary_change": {
+    "removed_dictionaries": [
+      "STDICT",
+      "KRDICT VI"
+    ],
+    "added_dictionary": "KRDICT EN",
+    "target_language": "English",
+    "database": {
+      "version": "5.11.3",
+      "dictionaries": {
+        "CC-CEDICT [2026-11-24]": 203537,
+        "Jitendex.org [2026-11-23]": 437367,
+        "KRDICT EN": 91481
+      },
+      "retained_languages_unchanged": {
+        "ja": {
+          "terms": 437367,
+          "fields_and_glossary_sha256": "c21de86234b2e490f5cbb374e8e9c5fa862f2f30b8b4b771635e6b62e9f755bc"
+        },
+        "zh": {
+          "terms": 203537,
+          "fields_and_glossary_sha256": "e88c8219da6d3e6af363ef2aeceae3f3ecc073f4ef15c754ced76c5b2c16ef0d"
+        }
+      },
+      "integrity_check": "ok",
+      "sha256": "bb61854e73c3167ecab229ab1857c413c5c1ac9501b90014decaf800a8cc7f4d",
+      "bytes": 341712896
+    }
+  },
+  "app_tests": {
+    "run": 89,
+    "passed": 86,
+    "skipped_windows_only": 3
+  },
+  "engine_parity": {
+    "cases": 768,
+    "mismatches": 0,
+    "reference_rows": 2889
+  },
+  "launcher_tests": {
+    "run": 21,
+    "passed": 21
+  },
+  "native_windows_gui_test": "Not executed in this Linux environment",
+  "portable_packages": "Existing Linux/macOS packages were not rebuilt for this source/Windows EXE change."
+}
