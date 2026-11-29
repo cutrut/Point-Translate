@@ -2,24 +2,6 @@
 
 Look up words on screen and translate selections with DeepL. Includes **Jitendex** (Japanese–English), **KRDICT EN** (Korean–English) and **CC-CEDICT** (Chinese–English). Import compatible dictionary ZIPs in **Reading**.
 
-## Source package: every file below 25 MB
-
-Every file in the extracted source folder is below **25,000,000 bytes**. The
-dictionary is stored in 15 parts and Windows Node in 4 parts, each at most
-**24,000,000 bytes**. Keep every `.partNNN` file and `split-assets.json`.
-
-Run `Check_And_Install.bat`, then `Start_Point_And_Translate.bat` as before.
-No manual joining is required. The app verifies SHA-256 and reconstructs the
-identical original files outside the source folder, without network access.
-On Windows, app data goes in `%LOCALAPPDATA%\PointTranslate\app`; restored Node
-goes in `%LOCALAPPDATA%\PointTranslate\cache\bundled-assets`. These runtime
-copies can exceed 25 MB; the source folder stays below the limit. Source setup
-still requires Python 3.12 x64 and the packages in `requirements.txt`.
-
-Verify parts and file sizes with `py -3.12 split_assets.py --check`, or prepare
-runtime data with `py -3.12 split_assets.py --prepare`. After replacing large
-source assets, run `py -3.12 tools/split_large_files.py` to split them again.
-
 ## Windows
 
 - Open **Point-Translate.exe**. The first launch of a new build checks/installs missing components in CMD; internet may be required. Later launches open the app directly.
