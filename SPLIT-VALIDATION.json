@@ -1,0 +1,52 @@
+{
+  "date": "2026-11-29",
+  "application_version": "5.11.3",
+  "file_limit_bytes_exclusive": 25000000,
+  "maximum_part_bytes": 24000000,
+  "largest_source_file_bytes": 24000000,
+  "oversized_files": [],
+  "assets": [
+    {
+      "path": "data/cjk.sqlite3",
+      "original_bytes": 341712896,
+      "parts": 15,
+      "sha256": "bb61854e73c3167ecab229ab1857c413c5c1ac9501b90014decaf800a8cc7f4d",
+      "original_zip_bytes_preserved": true
+    },
+    {
+      "path": "runtime/node.exe",
+      "original_bytes": 93944648,
+      "parts": 4,
+      "sha256": "86fc4785327db5f5c7558dc6156c543b433c313e813a222e088086222ab4afa6",
+      "original_zip_bytes_preserved": true
+    }
+  ],
+  "dictionary_integrity_check": "ok",
+  "dictionary_terms": {
+    "CC-CEDICT [2026-11-24]": 203537,
+    "Jitendex.org [2026-11-23]": 437367,
+    "KRDICT EN": 91481
+  },
+  "application_tests": {
+    "run": 100,
+    "passed": 97,
+    "skipped_windows_artifact_tests": 3,
+    "failed": 0
+  },
+  "launcher_tests": {
+    "run": 21,
+    "passed": 21,
+    "failed": 0
+  },
+  "new_split_asset_tests": 11,
+  "real_dictionary_worker_comparison": {
+    "cursor_positions": 768,
+    "mismatches": 0,
+    "reference": "retained independent IndexedDB report"
+  },
+  "source_validation": "passed",
+  "windows_node_pe": "x64, reconstructed byte-for-byte from original ZIP",
+  "portable_builder_split_input": "passed",
+  "native_windows_gui_execution": "Not executed in this Linux environment",
+  "runtime_copy_policy": "Reconstruct original files outside the source directory. Runtime copies may exceed 25 MB."
+}
