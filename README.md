@@ -1,3 +1,11 @@
+
+
+https://github.com/user-attachments/assets/d77d51e8-5d3d-48fe-a148-32d11bb9f9b4
+
+
+
+
+
 # Point & Translate
 
 Guide for **version 5.11.3**. Read text on screen with OCR, highlight the word at the pointer, and press a key to look it up. Sweep over words to translate a selection with DeepL or copy the text.
