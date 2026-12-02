@@ -1,4 +1,4 @@
-![Uploading Point-Translate-banner.png.webp…]()
+![Uploading Point-Translate-banner.png…]()
 
 
 https://github.com/user-attachments/assets/d77d51e8-5d3d-48fe-a148-32d11bb9f9b4
