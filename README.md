@@ -1,4 +1,4 @@
-<img width="1774" height="887" alt="Point-Translate-banner" src="https://github.com/user-attachments/assets/3ccec9da-7bbe-4d43-a79d-d07367892074" />
+
 
 
 
@@ -9,6 +9,7 @@ https://github.com/user-attachments/assets/d77d51e8-5d3d-48fe-a148-32d11bb9f9b4
 
 
 # Point & Translate
+<img width="1774" height="887" alt="Point-Translate-banner" src="https://github.com/user-attachments/assets/3ccec9da-7bbe-4d43-a79d-d07367892074" />
 
 Guide for **version 5.11.3**. Read text on screen with OCR, highlight the word at the pointer, and press a key to look it up. Sweep over words to translate a selection with DeepL or copy the text.
 
